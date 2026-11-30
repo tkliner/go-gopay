@@ -116,6 +116,9 @@ type BrowserData struct {
 	UserAgent         string `json:"user_agent,omitempty"`
 	AcceptHeader      string `json:"accept_header,omitempty"`
 	JavascriptEnabled *bool  `json:"javascript_enabled,omitempty"`
+	// IP is the customer's browser address. The browser SDK cannot set this;
+	// the merchant server must fill it from the inbound request (e.g. CF-Connecting-IP).
+	IP string `json:"ip,omitempty"`
 }
 
 // ApplePayHeader is the Apple Pay payment token header.

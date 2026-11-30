@@ -113,6 +113,7 @@ func TestCreatePaymentAndChargeApplePay(t *testing.T) {
 		ScreenWidth:  434,
 		ScreenHeight: 965,
 		ColorDepth:   24,
+		IP:           "192.0.2.42",
 	}))
 	if err != nil {
 		t.Fatalf("ChargePayment: %v", err)
@@ -135,6 +136,10 @@ func TestCreatePaymentAndChargeApplePay(t *testing.T) {
 	header, ok := input["header"].(map[string]any)
 	if !ok || header["applicationData"] != "app-data-hash" {
 		t.Fatalf("header = %#v", input["header"])
+	}
+	browser, ok := pi["browser_data"].(map[string]any)
+	if !ok || browser["ip"] != "192.0.2.42" {
+		t.Fatalf("browser_data = %#v", pi["browser_data"])
 	}
 
 	status, err := client.GetChargeStatus(ctx, created.ID)
