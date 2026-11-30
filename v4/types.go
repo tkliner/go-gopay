@@ -123,6 +123,8 @@ type ApplePayHeader struct {
 	EphemeralPublicKey string `json:"ephemeralPublicKey"`
 	PublicKeyHash      string `json:"publicKeyHash"`
 	TransactionID      string `json:"transactionId"`
+	// ApplicationData is echoed by Apple when the payment request set applicationData.
+	ApplicationData string `json:"applicationData,omitempty"`
 }
 
 // ApplePayInput is the APPLE_PAY card-input variant.

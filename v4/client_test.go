@@ -105,6 +105,7 @@ func TestCreatePaymentAndChargeApplePay(t *testing.T) {
 			EphemeralPublicKey: "epk",
 			PublicKeyHash:      "hash",
 			TransactionID:      "txid",
+			ApplicationData:    "app-data-hash",
 		},
 	}, BrowserData{
 		Language:     "cs-CZ",
@@ -130,6 +131,10 @@ func TestCreatePaymentAndChargeApplePay(t *testing.T) {
 	input, ok := pi["input"].(map[string]any)
 	if !ok || input["input_type"] != "APPLE_PAY" {
 		t.Fatalf("input = %#v", pi["input"])
+	}
+	header, ok := input["header"].(map[string]any)
+	if !ok || header["applicationData"] != "app-data-hash" {
+		t.Fatalf("header = %#v", input["header"])
 	}
 
 	status, err := client.GetChargeStatus(ctx, created.ID)
