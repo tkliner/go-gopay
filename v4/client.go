@@ -117,6 +117,34 @@ func (c *Client) BrowserKeys() BrowserKeys {
 }
 
 func (c *Client) doJSON(ctx context.Context, method, path string, in any, out any) error {
+	return c.doJSONWithClient(ctx, c.httpClient, method, path, in, out)
+}
+
+// doJSONWithBearer performs a one-off JSON call with an explicit Bearer token
+// (no merchant authenticator). Used for payment_credentials-scoped charges.
+func (c *Client) doJSONWithBearer(ctx context.Context, method, path, bearer string, in any, out any) error {
+	return c.doJSONWithClient(ctx, &http.Client{
+		Timeout:   c.cfg.Timeout,
+		Transport: bearerRoundTripper{next: http.DefaultTransport, token: bearer},
+	}, method, path, in, out)
+}
+
+type bearerRoundTripper struct {
+	next  http.RoundTripper
+	token string
+}
+
+func (rt bearerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	req2 := req.Clone(req.Context())
+	req2.Header.Set("Authorization", "Bearer "+rt.token)
+	next := rt.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	return next.RoundTrip(req2)
+}
+
+func (c *Client) doJSONWithClient(ctx context.Context, httpClient *http.Client, method, path string, in any, out any) error {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -136,7 +164,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in any, out an
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("v4: request failed: %w", err)
 	}
@@ -157,6 +185,44 @@ func (c *Client) doJSON(ctx context.Context, method, path string, in any, out an
 		return fmt.Errorf("v4: decode response: %w", err)
 	}
 	return nil
+}
+
+// requestPaymentCredentialsToken exchanges paymentId:paymentSecret for a payment-scoped JWT
+// (grant_type=payment_credentials), matching the browser SDK attachPayment auth.
+func (c *Client) requestPaymentCredentialsToken(ctx context.Context, paymentID, paymentSecret string) (string, error) {
+	form := url.Values{}
+	form.Set("grant_type", "payment_credentials")
+	form.Set("scope", "payment:read payment:charge")
+
+	tokenURL := strings.TrimRight(c.baseURL.String(), "/") + "/oauth2/token"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", fmt.Errorf("v4: create payment_credentials request: %w", err)
+	}
+	req.SetBasicAuth(paymentID, paymentSecret)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+
+	httpClient := &http.Client{Timeout: c.cfg.Timeout}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("v4: payment_credentials token request: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("v4: payment_credentials token status %d: %s", resp.StatusCode, string(body))
+	}
+	var tokenResp struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(body, &tokenResp); err != nil {
+		return "", fmt.Errorf("v4: decode payment_credentials token: %w", err)
+	}
+	if tokenResp.AccessToken == "" {
+		return "", fmt.Errorf("v4: empty access_token from payment_credentials")
+	}
+	return tokenResp.AccessToken, nil
 }
 
 // APIError is a non-2xx response from the v4 API.

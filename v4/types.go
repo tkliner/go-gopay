@@ -1,5 +1,7 @@
 package v4
 
+import "strings"
+
 // Currency is an ISO 4217 currency code supported by GoPay v4.
 type Currency string
 
@@ -147,11 +149,11 @@ type GooglePayIntermediateKey struct {
 
 // GooglePayInput is the GOOGLE_PAY card-input variant.
 type GooglePayInput struct {
-	InputType              CardInputType             `json:"input_type"` // GOOGLE_PAY
-	ProtocolVersion        string                    `json:"protocolVersion"`
-	Signature              string                    `json:"signature"`
-	IntermediateSigningKey GooglePayIntermediateKey  `json:"intermediateSigningKey"`
-	SignedMessage          string                    `json:"signedMessage"`
+	InputType              CardInputType              `json:"input_type"` // GOOGLE_PAY
+	ProtocolVersion        string                     `json:"protocolVersion"`
+	Signature              string                     `json:"signature"`
+	IntermediateSigningKey *GooglePayIntermediateKey  `json:"intermediateSigningKey,omitempty"`
+	SignedMessage          string                     `json:"signedMessage"`
 }
 
 // CardTokenInput is the CARD_TOKEN card-input variant.
@@ -194,6 +196,12 @@ func NewApplePayCharge(input ApplePayInput, browser BrowserData) *ChargeRequest 
 // NewGooglePayCharge builds a charge request from a Google Pay token.
 func NewGooglePayCharge(input GooglePayInput, browser BrowserData) *ChargeRequest {
 	input.InputType = CardInputTypeGooglePay
+	// Drop empty intermediate key so we never send intermediateSigningKey:{}.
+	if input.IntermediateSigningKey != nil &&
+		strings.TrimSpace(input.IntermediateSigningKey.SignedKey) == "" &&
+		len(input.IntermediateSigningKey.Signatures) == 0 {
+		input.IntermediateSigningKey = nil
+	}
 	return &ChargeRequest{
 		PaymentInstrument: PaymentCardChargeData{
 			PaymentInstrument: "PAYMENT_CARD",

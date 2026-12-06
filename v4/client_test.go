@@ -373,3 +373,98 @@ func TestBrowserKeys(t *testing.T) {
 		t.Fatalf("ClientID/Environment mismatch")
 	}
 }
+
+
+func TestChargePaymentWithSecretUsesPaymentCredentials(t *testing.T) {
+	var tokenAuth, chargeAuth string
+	var tokenForm string
+	var chargeBody map[string]any
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/oauth2/token" && r.Method == http.MethodPost:
+			tokenAuth = r.Header.Get("Authorization")
+			b, _ := io.ReadAll(r.Body)
+			tokenForm = string(b)
+			// Merchant client_credentials path (unused for WithSecret charge).
+			if strings.Contains(tokenForm, "client_credentials") {
+				_, _ = w.Write([]byte(`{"access_token":"merchant-tok","expires_in":900}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"access_token":"payment-scoped-tok","expires_in":300,"scope":"payment:read payment:charge"}`))
+		case r.URL.Path == "/payments/300000001/charge" && r.Method == http.MethodPost:
+			chargeAuth = r.Header.Get("Authorization")
+			body, _ := io.ReadAll(r.Body)
+			_ = json.Unmarshal(body, &chargeBody)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"9","state":"SUCCEEDED","return_url":"https://shop.example/return"}`))
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client, err := New(NewConfig(WithCredentials(123, "client", "secret"), WithBaseURL(srv.URL)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	_, err = client.ChargePaymentWithSecret(context.Background(), "300000001", "ps_secret", NewGooglePayCharge(GooglePayInput{
+		ProtocolVersion: "ECv2",
+		Signature:       "sig",
+		SignedMessage:   "msg",
+	}, BrowserData{Language: "en-US", IP: "203.0.113.10"}))
+	if err != nil {
+		t.Fatalf("ChargePaymentWithSecret: %v", err)
+	}
+
+	if !strings.HasPrefix(tokenAuth, "Basic ") {
+		t.Fatalf("token auth = %q, want Basic paymentId:secret", tokenAuth)
+	}
+	if !strings.Contains(tokenForm, "grant_type=payment_credentials") {
+		t.Fatalf("token form = %q", tokenForm)
+	}
+	if chargeAuth != "Bearer payment-scoped-tok" {
+		t.Fatalf("charge auth = %q", chargeAuth)
+	}
+	pi, _ := chargeBody["payment_instrument"].(map[string]any)
+	input, _ := pi["input"].(map[string]any)
+	if input["input_type"] != "GOOGLE_PAY" {
+		t.Fatalf("input = %#v", input)
+	}
+	if _, ok := input["intermediateSigningKey"]; ok {
+		t.Fatalf("empty intermediateSigningKey must be omitted, got %#v", input["intermediateSigningKey"])
+	}
+}
+
+func TestNewGooglePayChargeOmitsEmptyIntermediateSigningKey(t *testing.T) {
+	req := NewGooglePayCharge(GooglePayInput{
+		ProtocolVersion: "ECv2",
+		Signature:       "sig",
+		SignedMessage:   "msg",
+		IntermediateSigningKey: &GooglePayIntermediateKey{},
+	}, BrowserData{Language: "cs-CZ"})
+	b, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "intermediateSigningKey") {
+		t.Fatalf("expected omitempty empty key, got %s", b)
+	}
+
+	req2 := NewGooglePayCharge(GooglePayInput{
+		ProtocolVersion: "ECv2",
+		Signature:       "sig",
+		SignedMessage:   "msg",
+		IntermediateSigningKey: &GooglePayIntermediateKey{
+			SignedKey:  "sk",
+			Signatures: []string{"s1"},
+		},
+	}, BrowserData{Language: "cs-CZ"})
+	b2, _ := json.Marshal(req2)
+	if !strings.Contains(string(b2), `"intermediateSigningKey"`) {
+		t.Fatalf("expected intermediateSigningKey present, got %s", b2)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // CreatePayment creates a payment session (POST /eshops/{goid}/payments).
@@ -55,6 +56,7 @@ func (c *Client) CancelPayment(ctx context.Context, paymentID string) (*PaymentD
 }
 
 // ChargePayment charges a payment with a card/wallet instrument (POST /payments/{id}/charge).
+// Uses the client's merchant client_credentials JWT.
 func (c *Client) ChargePayment(ctx context.Context, paymentID string, req *ChargeRequest) (*ChargeResponse, error) {
 	if paymentID == "" {
 		return nil, fmt.Errorf("v4: paymentID is required")
@@ -65,6 +67,31 @@ func (c *Client) ChargePayment(ctx context.Context, paymentID string, req *Charg
 	var out ChargeResponse
 	path := "/payments/" + url.PathEscape(paymentID) + "/charge"
 	if err := c.doJSON(ctx, http.MethodPost, path, req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ChargePaymentWithSecret charges using a payment-scoped JWT (grant_type=payment_credentials),
+// the same auth the browser SDK uses after attachPayment. Prefer this for Apple/Google Pay
+// token charges — some gateway validators accept wallet inputs only on payment-scoped tokens.
+func (c *Client) ChargePaymentWithSecret(ctx context.Context, paymentID, paymentSecret string, req *ChargeRequest) (*ChargeResponse, error) {
+	if paymentID == "" {
+		return nil, fmt.Errorf("v4: paymentID is required")
+	}
+	if strings.TrimSpace(paymentSecret) == "" {
+		return nil, fmt.Errorf("v4: paymentSecret is required")
+	}
+	if req == nil {
+		return nil, fmt.Errorf("v4: ChargeRequest is required")
+	}
+	token, err := c.requestPaymentCredentialsToken(ctx, paymentID, paymentSecret)
+	if err != nil {
+		return nil, err
+	}
+	var out ChargeResponse
+	path := "/payments/" + url.PathEscape(paymentID) + "/charge"
+	if err := c.doJSONWithBearer(ctx, http.MethodPost, path, token, req, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
